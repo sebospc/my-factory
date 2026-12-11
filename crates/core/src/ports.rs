@@ -10,6 +10,17 @@ pub trait EventLog {
     /// When the store refuses the write.
     fn append(&mut self, event: &Event) -> Result<i64, Self::Error>;
 
+    /// Runs `work` as one unit: nobody else writes meanwhile, and its events stay only if it succeeds.
+    ///
+    /// # Errors
+    /// The work's own error, or the store's when it can not begin or commit.
+    fn atomically<T, E: From<Self::Error>>(
+        &mut self,
+        work: impl FnOnce(&mut Self) -> Result<T, E>,
+    ) -> Result<T, E>
+    where
+        Self: Sized;
+
     /// The events after `after_seq`, oldest first, at most `limit`.
     ///
     /// # Errors

@@ -6,7 +6,8 @@ use rusqlite::{Connection, params};
 use thiserror::Error;
 
 /// Each entry moves the schema one version up; entries are never edited once released.
-const MIGRATIONS: &[&str] = &["CREATE TABLE events (
+const MIGRATIONS: &[&str] = &[
+    "CREATE TABLE events (
         seq INTEGER PRIMARY KEY AUTOINCREMENT,
         at_unix_ms INTEGER NOT NULL,
         actor TEXT NOT NULL,
@@ -17,7 +18,9 @@ const MIGRATIONS: &[&str] = &["CREATE TABLE events (
     CREATE TRIGGER events_never_change BEFORE UPDATE ON events
         BEGIN SELECT RAISE(ABORT, 'events are append-only'); END;
     CREATE TRIGGER events_never_go BEFORE DELETE ON events
-        BEGIN SELECT RAISE(ABORT, 'events are append-only'); END;"];
+        BEGIN SELECT RAISE(ABORT, 'events are append-only'); END;",
+    "ALTER TABLE events ADD COLUMN data TEXT NOT NULL DEFAULT '';",
+];
 
 #[derive(Debug, Error)]
 pub enum LedgerError {
@@ -50,7 +53,8 @@ impl SqliteLedger {
 
     fn migrated(mut connection: Connection) -> Result<Self, LedgerError> {
         connection.pragma_update(None, "journal_mode", "WAL")?;
-        connection.pragma_update(None, "foreign_keys", true)?;
+        // Two writers at once wait for each other instead of one failing at once with "database is locked".
+        connection.busy_timeout(std::time::Duration::from_secs(10))?;
         let found: usize = connection.pragma_query_value(None, "user_version", |row| row.get(0))?;
         if found > MIGRATIONS.len() {
             return Err(LedgerError::NewerSchema {
@@ -73,15 +77,38 @@ impl EventLog for SqliteLedger {
 
     fn append(&mut self, event: &Event) -> Result<i64, LedgerError> {
         self.connection.execute(
-            "INSERT INTO events (at_unix_ms, actor, kind, subject, reason) VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![event.at_unix_ms, event.actor, event.kind, event.subject, event.reason],
+            "INSERT INTO events (at_unix_ms, actor, kind, subject, reason, data) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![event.at_unix_ms, event.actor, event.kind, event.subject, event.reason, event.data],
         )?;
         Ok(self.connection.last_insert_rowid())
     }
 
+    fn atomically<T, E: From<LedgerError>>(
+        &mut self,
+        work: impl FnOnce(&mut Self) -> Result<T, E>,
+    ) -> Result<T, E> {
+        // IMMEDIATE takes the write lock before the first read, so two deciders never decide on the same state.
+        self.connection
+            .execute_batch("BEGIN IMMEDIATE")
+            .map_err(LedgerError::from)?;
+        match work(self) {
+            Ok(done) => {
+                self.connection
+                    .execute_batch("COMMIT")
+                    .map_err(LedgerError::from)?;
+                Ok(done)
+            }
+            Err(failed) => {
+                // The work's own error is the one worth reporting; a failed rollback ends with the connection anyway.
+                let _ = self.connection.execute_batch("ROLLBACK");
+                Err(failed)
+            }
+        }
+    }
+
     fn since(&self, after_seq: i64, limit: usize) -> Result<Vec<(i64, Event)>, LedgerError> {
         let mut statement = self.connection.prepare(
-            "SELECT seq, at_unix_ms, actor, kind, subject, reason FROM events WHERE seq > ?1 ORDER BY seq LIMIT ?2",
+            "SELECT seq, at_unix_ms, actor, kind, subject, reason, data FROM events WHERE seq > ?1 ORDER BY seq LIMIT ?2",
         )?;
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         let rows = statement.query_map(params![after_seq, limit], |row| {
@@ -93,6 +120,7 @@ impl EventLog for SqliteLedger {
                     kind: row.get(3)?,
                     subject: row.get(4)?,
                     reason: row.get(5)?,
+                    data: row.get(6)?,
                 },
             ))
         })?;
@@ -106,6 +134,22 @@ mod tests {
 
     fn event(reason: &str) -> Event {
         Event::new(7, "foreman", "test.kind", "s", reason).unwrap()
+    }
+
+    #[test]
+    fn data_comes_back_and_failed_work_leaves_nothing() {
+        let mut ledger = SqliteLedger::in_memory().unwrap();
+        ledger
+            .append(&event("kept").with_data("units=heavy".into()))
+            .unwrap();
+        let failed: Result<(), LedgerError> = ledger.atomically(|ledger| {
+            ledger.append(&event("rolled back"))?;
+            Err(LedgerError::NewerSchema { found: 0, known: 0 })
+        });
+        assert!(failed.is_err());
+        let kept = ledger.since(0, 10).unwrap();
+        assert_eq!(1, kept.len(), "the failed work's event is gone");
+        assert_eq!("units=heavy", kept[0].1.data);
     }
 
     #[test]
@@ -159,7 +203,7 @@ mod tests {
             SqliteLedger::open(&path),
             Err(LedgerError::NewerSchema {
                 found: 99,
-                known: 1
+                known: 2
             })
         ));
         std::fs::remove_dir_all(&folder).unwrap();

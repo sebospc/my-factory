@@ -6,6 +6,7 @@ mod node_options;
 mod node_watch;
 mod research_args;
 mod research_command;
+mod slot_command;
 
 use std::process::ExitCode;
 

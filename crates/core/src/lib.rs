@@ -4,6 +4,7 @@ pub mod job;
 pub mod machine;
 pub mod ports;
 pub mod rulebook;
+pub mod slots;
 
 pub use event::{Event, EventError};
 pub use ports::{EventLog, MachineProbe};

@@ -8,6 +8,8 @@ pub struct Event {
     pub kind: String,
     pub subject: String,
     pub reason: String,
+    /// What a machine reads back, as `key=value` words; empty for most events.
+    pub data: String,
 }
 
 #[derive(Debug, Error, PartialEq, Eq)]
@@ -37,7 +39,14 @@ impl Event {
             kind: kind.trim().to_owned(),
             subject: subject.trim().to_owned(),
             reason: reason.trim().to_owned(),
+            data: String::new(),
         })
+    }
+
+    #[must_use]
+    pub fn with_data(mut self, data: String) -> Self {
+        self.data = data;
+        self
     }
 }
 
@@ -63,6 +72,7 @@ mod tests {
                 kind: "slot.granted".into(),
                 subject: "heavy".into(),
                 reason: "queue was empty".into(),
+                data: String::new(),
             }
         );
     }

@@ -7,6 +7,8 @@ use anyhow::{Context, Result, bail};
 use my_factory_core::{Event, EventLog, Inventory};
 use my_factory_ledger_sqlite::SqliteLedger;
 
+const PAGE: usize = 1000;
+
 const USAGE: &str = "  my-factory rules <rulebook file>
   my-factory ledger append <ledger file> <actor> <kind> <subject> <reason>
   my-factory ledger since <ledger file> <sequence number>";
@@ -17,6 +19,9 @@ pub fn run(words: &[&str]) -> Result<String> {
             let text = std::fs::read_to_string(path).with_context(|| format!("reading {path}"))?;
             Ok(Inventory::parse(&text)?.report())
         }
+        ["ledger", "append", _, _, kind, _, _] if kind.starts_with("slot.") => {
+            bail!("{kind}: only the slot command writes slot events")
+        }
         ["ledger", "append", path, actor, kind, subject, reason] => {
             let event = Event::new(now_unix_ms()?, actor, kind, subject, reason)?;
             let sequence = SqliteLedger::open(&PathBuf::from(path))?.append(&event)?;
@@ -26,22 +31,35 @@ pub fn run(words: &[&str]) -> Result<String> {
             let after: i64 = after
                 .parse()
                 .with_context(|| format!("{after} is not a sequence number"))?;
-            let events = SqliteLedger::open(&PathBuf::from(path))?.since(after, 1000)?;
+            let events = SqliteLedger::open(&PathBuf::from(path))?.since(after, PAGE)?;
             let mut said = String::new();
             for (sequence, event) in &events {
                 writeln!(
                     said,
-                    "{sequence}\t{}\t{}\t{}\t{}\t{}",
-                    event.at_unix_ms, event.actor, event.kind, event.subject, event.reason
+                    "{sequence}\t{}\t{}\t{}\t{}\t{}{}",
+                    event.at_unix_ms,
+                    event.actor,
+                    event.kind,
+                    event.subject,
+                    event.reason,
+                    if event.data.is_empty() {
+                        String::new()
+                    } else {
+                        format!("\t{}", event.data)
+                    }
                 )?;
+            }
+            if let (PAGE, Some((last, _))) = (events.len(), events.last()) {
+                writeln!(said, "more after {last}")?;
             }
             Ok(said)
         }
-        _ => bail!("usage:\n{USAGE}"),
+        ["slot", rest @ ..] => crate::slot_command::run(rest),
+        _ => bail!("usage:\n{USAGE}\n{}", crate::slot_command::USAGE),
     }
 }
 
-fn now_unix_ms() -> Result<i64> {
+pub(crate) fn now_unix_ms() -> Result<i64> {
     Ok(i64::try_from(
         SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis(),
     )?)
@@ -92,6 +110,15 @@ mod tests {
         assert!(
             run(&["ledger", "append", path, "lead", "k", "s", " "]).is_err(),
             "no reason, no event"
+        );
+        assert!(
+            run(&["ledger", "append", path, "a", "slot.freed", "b", "typo"]).is_err(),
+            "a slot event by hand could end another seat's lease"
+        );
+        assert_eq!(
+            run(&["ledger", "since", path, "2"]).unwrap(),
+            "",
+            "nothing was written"
         );
         std::fs::remove_dir_all(&folder).unwrap();
     }
