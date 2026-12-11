@@ -25,6 +25,10 @@ impl MemoryCap {
             &format!("MemoryMax={}G", self.memory_max_gb),
             "-p",
             &format!("MemorySwapMax={}G", self.swap_max_gb),
+            // By default the kernel kills only the biggest process; cargo then exits with its own 101 and the cap
+            // looks like a build failure. Killing the whole scope ends the job with 125.
+            "-p",
+            "OOMPolicy=kill",
             "--",
         ]
         .into_iter()
@@ -64,6 +68,8 @@ mod tests {
                 "MemoryMax=8G",
                 "-p",
                 "MemorySwapMax=2G",
+                "-p",
+                "OOMPolicy=kill",
                 "--",
                 "cargo",
                 "build",
