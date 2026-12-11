@@ -4,10 +4,10 @@ use std::io::Write as _;
 use std::process::ExitCode;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context, Result};
-use my_factory_core::job::{DiskPeak, JobPeak, PeakRule, node_actor};
+use my_factory_core::job::{DiskPeak, JobPeak, PHASES_KIND, PeakRule, PhaseMarks, node_actor};
 use my_factory_core::machine::BYTES_PER_GB;
 use my_factory_core::{Event, EventLog, MachineProbe};
 use my_factory_job_process::{JobEnd, JobSpec, Output};
@@ -18,10 +18,11 @@ use crate::job_options::JobOptions;
 use crate::memory_cap::{USER_BUS_VARIABLE, scopes_available};
 
 pub const USAGE: &str = "  my-factory job run --kind KIND --node NAME --drive PATH --ledger FILE [--stall-mins N] \
-[--pass-env NAME]... [--memory-max-gb N [--swap-max-gb N]] [--memory-floor-gb N] -- PROGRAM [ARG]...
+[--pass-env NAME]... [--memory-max-gb N [--swap-max-gb N]] [--memory-floor-gb N] [--phase NAME=TEXT]... -- PROGRAM [ARG]...
     runs PROGRAM with only PATH, HOME, USER, LOGNAME, LANG, LC_ALL, TMPDIR, TERM and each --pass-env NAME;
     --memory-max-gb runs it in a systemd scope the kernel kills it in past that cap (no swap unless --swap-max-gb);
-    without systemd (a Mac) it runs uncapped and says so; --memory-floor-gb refuses it under that much free memory
+    without systemd (a Mac) it runs uncapped and says so; --memory-floor-gb refuses it under that much free memory;
+    each --phase writes when TEXT first showed in the output to one job.phases event
     exit: the job's own code, 75 refused by the disk rule or the memory floor, 124 stalled, 125 ended by a signal
     (a kill by the memory cap too), 64 bad command line,
     70 the runner itself failed; a job's own 75, 124 or 125 reads the same, and the runner's last line on
@@ -120,7 +121,34 @@ where
         stall_after: options.stall_after,
         term_grace: TERM_GRACE,
     };
-    let (end, peak) = run_sampling_disk(&spec, probe, &options.drive, free_at_start, sample_every)?;
+    let mut marks = PhaseMarks::new(&options.phases)?;
+    let started = Instant::now();
+    let (end, peak, ended) = run_sampling_disk(
+        &spec,
+        probe,
+        &options.drive,
+        free_at_start,
+        sample_every,
+        &mut |output, bytes| {
+            marks.see(
+                output == Output::Stderr,
+                bytes,
+                elapsed_ms(started, Instant::now()),
+            );
+            pass_on(output, bytes);
+        },
+    )?;
+    if !marks.is_empty() {
+        let phases = marks.summary(elapsed_ms(started, ended));
+        ledger.append(&Event::new(
+            now_ms()?,
+            &node_actor(&options.node),
+            PHASES_KIND,
+            &options.kind,
+            &phases,
+        )?)?;
+        eprintln!("runner: phases: {phases}");
+    }
     let taken_gb = (peak.taken_gb() * 10.0).round() / 10.0;
     let job_peak = JobPeak {
         at_unix_ms: now_ms()?,
@@ -149,14 +177,15 @@ where
 }
 
 /// Free disk is read every `sample_every` while the job runs, and once more after it; the deepest drop is the job's
-/// peak.
+/// peak. Also gives when the job ended: the sampler may still sleep up to `sample_every` after that.
 fn run_sampling_disk<P>(
     spec: &JobSpec,
     mut probe: P,
     drive: &str,
     free_at_start: f64,
     sample_every: Duration,
-) -> Result<(JobEnd, DiskPeak)>
+    on_output: &mut dyn FnMut(Output, &[u8]),
+) -> Result<(JobEnd, DiskPeak, Instant)>
 where
     P: MachineProbe + Send,
     P::Error: Send + Sync + 'static,
@@ -177,12 +206,13 @@ where
                 thread::sleep(sample_every);
             }
         });
-        let end = my_factory_job_process::run(spec, &never_stopped, &mut pass_on);
+        let end = my_factory_job_process::run(spec, &never_stopped, on_output);
+        let ended = Instant::now();
         job_done.store(true, Ordering::Relaxed);
         let peak = sampler
             .join()
             .map_err(|_| anyhow::anyhow!("the disk sampler panicked"))?;
-        Ok((end?, peak))
+        Ok((end?, peak, ended))
     })
 }
 
@@ -222,6 +252,10 @@ where
 #[allow(clippy::cast_precision_loss)] // a byte count past 2^53 is 8 PB
 fn gb(bytes: u64) -> f64 {
     bytes as f64 / BYTES_PER_GB
+}
+
+fn elapsed_ms(started: Instant, at: Instant) -> u64 {
+    u64::try_from(at.duration_since(started).as_millis()).unwrap_or(u64::MAX)
 }
 
 fn now_ms() -> Result<i64> {

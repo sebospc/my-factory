@@ -4,6 +4,8 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 
+use my_factory_core::job::PhaseMarks;
+
 use crate::memory_cap::MemoryCap;
 
 /// What every job gets from the runner's own environment; anything else only by --pass-env NAME, so a secret the
@@ -22,6 +24,8 @@ pub struct JobOptions {
     pub passed_env: Vec<String>,
     pub memory_cap: Option<MemoryCap>,
     pub memory_floor_gb: Option<u32>,
+    /// NAME and the text whose first showing in the output starts that phase.
+    pub phases: Vec<(String, String)>,
     pub argv: Vec<String>,
 }
 
@@ -38,6 +42,7 @@ impl JobOptions {
         let (mut kind, mut node, mut drive, mut ledger, mut stall_after) =
             (None, None, None, None, None);
         let (mut memory_max_gb, mut swap_max_gb, mut memory_floor_gb) = (None, None, None);
+        let mut phases = Vec::new();
         let mut passed_env: Vec<String> = PASSED_BY_DEFAULT.map(String::from).into();
         for pair in options.chunks(2) {
             match pair {
@@ -55,6 +60,10 @@ impl JobOptions {
                 [flag, value] if flag == "--swap-max-gb" => {
                     swap_max_gb = Some(whole_gb(flag, value, 0)?);
                 }
+                [flag, value] if flag == "--phase" => {
+                    let (name, text) = value.split_once('=').unwrap_or((value, ""));
+                    phases.push((name.to_owned(), text.to_owned()));
+                }
                 [flag, value] if flag == "--memory-floor-gb" => {
                     memory_floor_gb = Some(whole_gb(flag, value, 1)?);
                 }
@@ -65,6 +74,7 @@ impl JobOptions {
         else {
             bail!("run needs --kind KIND, --node NAME, --drive PATH and --ledger FILE");
         };
+        PhaseMarks::new(&phases)?;
         let memory_cap = match (memory_max_gb, swap_max_gb) {
             (Some(memory_max_gb), swap_max_gb) => Some(MemoryCap {
                 memory_max_gb,
@@ -83,6 +93,7 @@ impl JobOptions {
             passed_env,
             memory_cap,
             memory_floor_gb,
+            phases,
             argv: argv.to_vec(),
         })
     }
@@ -131,6 +142,22 @@ mod tests {
         assert!(options.passed_env.iter().any(|name| name == "PATH"));
         assert_eq!(options.argv, words("xcodebuild test -scheme App"));
         assert_eq!((options.memory_cap, options.memory_floor_gb), (None, None));
+        assert_eq!(options.phases, []);
+    }
+
+    #[test]
+    fn phases_keep_their_order_and_a_text_may_hold_an_equals_sign() {
+        let options = JobOptions::parse(&words(
+            "--kind k --node n --drive / --ledger l --phase testing=Testing --phase launch=a=b -- true",
+        ))
+        .unwrap();
+        assert_eq!(
+            options.phases,
+            [
+                ("testing".into(), "Testing".into()),
+                ("launch".into(), "a=b".into())
+            ]
+        );
     }
 
     #[test]
@@ -191,6 +218,9 @@ mod tests {
             "--swap-max-gb 2",
             "--memory-max-gb 8 --swap-max-gb 65",
             "--memory-floor-gb 0",
+            "--phase testing",
+            "--phase =Testing",
+            "--phase a=x --phase a=y",
         ] {
             let line = format!("--kind k --node n --drive / --ledger l {bad} -- true");
             assert!(JobOptions::parse(&words(&line)).is_err(), "{line}");

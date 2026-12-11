@@ -42,6 +42,7 @@ fn options(script: &str) -> JobOptions {
         passed_env: vec!["PATH".into()],
         memory_cap: None,
         memory_floor_gb: None,
+        phases: Vec::new(),
         argv: vec!["sh".into(), "-c".into(), script.into()],
     }
 }
@@ -203,3 +204,6 @@ fn a_capped_job_runs_in_a_scope_that_can_reach_the_user_manager_and_uncapped_wit
     assert_eq!(uncapped.argv, options("exit 0").argv);
     std::fs::remove_dir_all(&dir).unwrap();
 }
+
+#[path = "job_phases_tests.rs"]
+mod phases;
