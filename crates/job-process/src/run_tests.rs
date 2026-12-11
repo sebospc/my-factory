@@ -12,6 +12,7 @@ fn shell(script: &str, stall_after: Option<Duration>) -> JobSpec {
     JobSpec {
         argv: vec!["sh".into(), "-c".into(), script.into()],
         cwd: ".".into(),
+        env: vec![("PATH".into(), "/usr/bin:/bin".into())],
         stall_after,
         term_grace: Duration::from_millis(200),
     }
@@ -94,6 +95,15 @@ fn what_a_finished_job_left_running_ends_with_it_even_when_it_ignores_sigterm() 
     let ran = run_with(&shell("trap '' TERM; sleep 30 & echo $!", None), false);
     assert_eq!(ran.end, JobEnd::Exited { code: Some(0) });
     assert!(is_gone(left_behind(&ran)));
+}
+
+#[test]
+fn a_job_sees_only_the_environment_it_was_given() {
+    // HOME is set for the runner itself, so it shows whether the runner's environment leaks.
+    let mut spec = shell(r#"echo "${HOME-unset} $JOB_NOTE $PATH""#, None);
+    spec.env.push(("JOB_NOTE".into(), "given".into()));
+    let ran = run_with(&spec, false);
+    assert_eq!(ran.stdout, "unset given /usr/bin:/bin\n");
 }
 
 #[test]

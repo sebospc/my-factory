@@ -41,6 +41,8 @@ pub fn run(
     let mut child = Command::new(program)
         .args(arguments)
         .current_dir(&spec.cwd)
+        .env_clear()
+        .envs(spec.env.iter().map(|(name, value)| (name, value)))
         .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())

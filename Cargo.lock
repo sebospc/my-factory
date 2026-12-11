@@ -256,6 +256,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "my-factory-core",
+ "my-factory-job-process",
  "my-factory-ledger-sqlite",
  "my-factory-machine-sysinfo",
  "thiserror",
