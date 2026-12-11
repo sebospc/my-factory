@@ -41,8 +41,21 @@ pub fn run(node: &str, ledger_path: &Path, options: &NodeOptions) -> Result<()> 
                 now_ms
             )?
         );
+        if let Some(heartbeat) = &options.heartbeat {
+            beat(heartbeat, now_ms)?;
+        }
         std::thread::sleep(Duration::from_secs(options.probe_every_secs));
     }
+}
+
+/// Written whole and then moved in place: a doctor reading a half-written file would see no heartbeat and restart
+/// a watch that is fine.
+fn beat(heartbeat: &Path, now_ms: i64) -> Result<()> {
+    let mut written = heartbeat.as_os_str().to_owned();
+    written.push(".new");
+    std::fs::write(&written, now_ms.to_string())?;
+    std::fs::rename(&written, heartbeat)?;
+    Ok(())
 }
 
 /// Gives what the cleanup said, if it ran. A cleanup that fails does not end the watch: the folders left are tried
@@ -262,5 +275,18 @@ mod tests {
             kinds[1],
             (VERDICT_KIND.to_owned(), "clean-and-drain".to_owned())
         );
+    }
+
+    #[test]
+    fn a_heartbeat_holds_the_beat_time_and_leaves_no_half_file() {
+        let folder = std::env::temp_dir().join(format!("mf-node-beat-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let heartbeat = folder.join("watch.beat");
+        beat(&heartbeat, 5).unwrap();
+        beat(&heartbeat, 1_765_400_000_000).unwrap();
+        let said = std::fs::read_to_string(&heartbeat).unwrap();
+        let files = std::fs::read_dir(&folder).unwrap().count();
+        let _ = std::fs::remove_dir_all(&folder);
+        assert_eq!((said.as_str(), files), ("1765400000000", 1));
     }
 }

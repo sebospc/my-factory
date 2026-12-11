@@ -1,6 +1,7 @@
 //! my-factory: one binary for running a team of coding agents, one composition root per command.
 
 mod calls_command;
+mod doctor_command;
 mod factory_command;
 mod folder_command;
 mod folder_options;
@@ -28,6 +29,7 @@ fn main() -> ExitCode {
         Some((command, rest)) if command == "job" => return job_command::run(rest),
         Some((command, rest)) if command == "folder" => return folder_command::run(rest),
         Some((command, rest)) if command == "calls" => return calls_command::run(rest),
+        Some((command, rest)) if command == "doctor" => return doctor_command::run(rest),
         _ => {}
     }
     let words: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -38,11 +40,12 @@ fn main() -> ExitCode {
         }
         Err(error) if error.to_string().starts_with("usage:") => {
             eprintln!(
-                "{error}\n{}\n{}\n{}\n{}\n{RESEARCH_USAGE}",
+                "{error}\n{}\n{}\n{}\n{}\n{}\n{RESEARCH_USAGE}",
                 node_command::USAGE,
                 job_command::USAGE,
                 folder_command::USAGE,
-                calls_command::USAGE
+                calls_command::USAGE,
+                doctor_command::USAGE
             );
             ExitCode::from(2)
         }

@@ -12,6 +12,7 @@ my-factory-folder-fs = { path = "../folder-fs" }
 my-factory-job-process = { path = "../job-process" }
 my-factory-ledger-sqlite = { path = "../ledger-sqlite" }
 my-factory-machine-sysinfo = { path = "../machine-sysinfo" }
+my-factory-service-manager = { path = "../service-manager" }
 serde_json = "1"
 utility-codex = { path = "../utility-codex" }
 

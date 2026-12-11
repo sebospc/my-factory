@@ -269,6 +269,7 @@ dependencies = [
  "my-factory-job-process",
  "my-factory-ledger-sqlite",
  "my-factory-machine-sysinfo",
+ "my-factory-service-manager",
  "serde_json",
  "thiserror",
  "utility-codex",
@@ -316,6 +317,13 @@ dependencies = [
  "nix",
  "sysinfo",
  "thiserror",
+]
+
+[[package]]
+name = "my-factory-service-manager"
+version = "0.1.0"
+dependencies = [
+ "my-factory-core",
 ]
 
 [[package]]

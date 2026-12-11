@@ -72,3 +72,14 @@ pub trait FolderDisk {
     /// When something under it can not be deleted.
     fn remove(&mut self, path: &std::path::Path) -> Result<(), Self::Error>;
 }
+
+/// The OS service manager (systemd, launchd) that runs each component and restarts it when it exits.
+pub trait ServiceManager {
+    type Error: std::error::Error;
+
+    /// Stops `unit` if it still runs, then starts it again.
+    ///
+    /// # Errors
+    /// When the service manager refuses or the unit is not known.
+    fn restart(&mut self, unit: &str) -> Result<(), Self::Error>;
+}
