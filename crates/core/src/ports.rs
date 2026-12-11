@@ -16,3 +16,14 @@ pub trait EventLog {
     /// When the store can not be read.
     fn since(&self, after_seq: i64, limit: usize) -> Result<Vec<(i64, Event)>, Self::Error>;
 }
+
+/// The node's own machine: disks, memory, swap and load, read the way its OS reports them.
+pub trait MachineProbe {
+    type Error: std::error::Error;
+
+    /// One reading, with a drive entry for each of `paths` that could be read; a path that could not is left out.
+    ///
+    /// # Errors
+    /// When the machine itself can not be read.
+    fn read(&mut self, paths: &[&str]) -> Result<crate::machine::MachineReading, Self::Error>;
+}
