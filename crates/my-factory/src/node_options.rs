@@ -11,17 +11,20 @@ pub struct NodeOptions {
     pub floors: Floors,
     pub node: Option<String>,
     pub ledger: Option<PathBuf>,
+    pub clean_roots: Vec<PathBuf>,
     pub probe_every_secs: u64,
     pub reading_every_ms: i64,
 }
 
 impl NodeOptions {
-    /// `watch_options` says whether --node, --ledger, --every-secs and --reading-every-mins are allowed.
+    /// `watch_options` says whether --node, --ledger, --clean-root, --every-secs and --reading-every-mins are
+    /// allowed.
     pub fn parse(options: &[String], watch_options: bool) -> Result<Self> {
         let mut drives = Vec::new();
         let mut memory_floor_gb = None;
         let mut node = None;
         let mut ledger = None;
+        let mut clean_roots = Vec::new();
         let mut probe_every_secs = PROBE_EVERY_SECS;
         let mut reading_every_mins = READING_EVERY_MINS;
         for pair in options.chunks(2) {
@@ -32,6 +35,7 @@ impl NodeOptions {
                 }
                 ([flag, value], true) if flag == "--node" => node = Some(value.clone()),
                 ([flag, value], true) if flag == "--ledger" => ledger = Some(value.into()),
+                ([flag, value], true) if flag == "--clean-root" => clean_roots.push(value.into()),
                 ([flag, value], true) if flag == "--every-secs" => probe_every_secs = whole(value)?,
                 ([flag, value], true) if flag == "--reading-every-mins" => {
                     reading_every_mins = whole(value)?;
@@ -48,6 +52,7 @@ impl NodeOptions {
             floors: Floors::new(drives, memory_floor_gb)?,
             node,
             ledger,
+            clean_roots,
             probe_every_secs,
             // The beat is given in minutes and kept in the Ledger's milliseconds; a value too big for that is refused.
             reading_every_ms: reading_every_mins
@@ -114,10 +119,15 @@ mod tests {
 
     #[test]
     fn watch_options_are_read_only_where_allowed() {
-        let line = "--floor /=30,15 --memory-floor-gb 4 --node mac --ledger l.sqlite --every-secs 5 --reading-every-mins 1";
+        let line = "--floor /=30,15 --memory-floor-gb 4 --node mac --ledger l.sqlite --every-secs 5 --reading-every-mins 1 \
+--clean-root /mnt/a --clean-root /mnt/b";
         let options = NodeOptions::parse(&words(line), true).unwrap();
         assert_eq!(options.node.as_deref(), Some("mac"));
         assert_eq!(options.ledger, Some(PathBuf::from("l.sqlite")));
+        assert_eq!(
+            options.clean_roots,
+            [PathBuf::from("/mnt/a"), PathBuf::from("/mnt/b")]
+        );
         assert_eq!(
             (options.probe_every_secs, options.reading_every_ms),
             (5, 60_000)
@@ -125,6 +135,7 @@ mod tests {
         for watch_only in [
             "--node mac",
             "--ledger l.sqlite",
+            "--clean-root /mnt/a",
             "--every-secs 5",
             "--reading-every-mins 1",
         ] {

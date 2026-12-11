@@ -19,8 +19,9 @@ pub const USAGE: &str =
     exit 0 room, 3 no heavy start, 4 clean now and drain; any other code (2: bad command line or the machine could
     not be read) means no room
   my-factory node watch --node NAME --ledger FILE --floor ... --memory-floor-gb N [--every-secs 15]
-    [--reading-every-mins 15]
-    writes node.verdict when the verdict changes and node.reading on its beat; exits 1 when the Ledger refuses";
+    [--reading-every-mins 15] [--clean-root FOLDER...]
+    writes node.verdict when the verdict changes and node.reading on its beat; exits 1 when the Ledger refuses;
+    under a stop floor each beat deletes the expired folder leases inside a --clean-root, as folder clean does";
 
 pub fn run(words: &[String]) -> ExitCode {
     match words.split_first() {

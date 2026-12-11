@@ -1,7 +1,7 @@
 //! `my-factory folder`: the Workspace manager on a Ledger file. Folders are leased by their real path, links
 //! resolved, and cleanup deletes only what the book says is due, checked again inside the write lock of each delete.
 use std::fmt::Write as _;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use anyhow::{Context, Result, bail};
@@ -58,16 +58,7 @@ where
     L: EventLog,
     L::Error: Send + Sync + 'static,
 {
-    let roots = CleanupRoots::new(
-        options
-            .roots
-            .iter()
-            .map(|root| {
-                disk.resolve(root)?
-                    .with_context(|| format!("the root {} is not there", root.display()))
-            })
-            .collect::<Result<_>>()?,
-    )?;
+    let roots = cleanup_roots(disk, &options.roots)?;
     match &options.action {
         FolderAction::Lease {
             path,
@@ -98,7 +89,25 @@ where
     }
 }
 
-fn clean<D, L>(
+/// Roots are resolved like folders, so a root reached through a link still matches the real paths in the book.
+pub fn cleanup_roots<D>(disk: &D, roots: &[PathBuf]) -> Result<CleanupRoots>
+where
+    D: FolderDisk,
+    D::Error: Send + Sync + 'static,
+{
+    Ok(CleanupRoots::new(
+        roots
+            .iter()
+            .map(|root| {
+                disk.resolve(root)?
+                    .with_context(|| format!("the root {} is not there", root.display()))
+            })
+            .collect::<Result<_>>()?,
+    )?)
+}
+
+/// Deletes every due folder it can; the error lists the ones it could not, after the lines of those it did.
+pub fn clean<D, L>(
     disk: &mut D,
     ledger: &mut L,
     roots: &CleanupRoots,
