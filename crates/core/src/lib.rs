@@ -10,5 +10,5 @@ pub mod rulebook;
 pub mod slots;
 
 pub use event::{Event, EventError};
-pub use ports::{EventLog, MachineProbe, PreToolHook};
+pub use ports::{EventLog, FolderDisk, MachineProbe, PreToolHook};
 pub use rulebook::{Check, CheckKind, Inventory, Rule, RulebookError};

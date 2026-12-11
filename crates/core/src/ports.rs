@@ -49,3 +49,26 @@ pub trait MachineProbe {
     /// When the machine itself can not be read.
     fn read(&mut self, paths: &[&str]) -> Result<crate::machine::MachineReading, Self::Error>;
 }
+
+/// The folders the Workspace manager leases and deletes, as the OS has them.
+pub trait FolderDisk {
+    type Error: std::error::Error;
+
+    /// The path with every link in it resolved; None when nothing is there.
+    ///
+    /// # Errors
+    /// When the path is there but can not be read.
+    fn resolve(&self, path: &std::path::Path) -> Result<Option<std::path::PathBuf>, Self::Error>;
+
+    /// Bytes of the files under `path`, not following links.
+    ///
+    /// # Errors
+    /// When a folder under it can not be read.
+    fn size_bytes(&self, path: &std::path::Path) -> Result<u64, Self::Error>;
+
+    /// Deletes `path` and everything under it; a link is deleted, never what it points to.
+    ///
+    /// # Errors
+    /// When something under it can not be deleted.
+    fn remove(&mut self, path: &std::path::Path) -> Result<(), Self::Error>;
+}

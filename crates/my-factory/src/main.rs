@@ -2,6 +2,8 @@
 
 mod calls_command;
 mod factory_command;
+mod folder_command;
+mod folder_options;
 mod job_command;
 mod job_options;
 mod memory_cap;
@@ -24,6 +26,7 @@ fn main() -> ExitCode {
         Some((command, rest)) if command == "research" => return research_command::run(rest),
         Some((command, rest)) if command == "node" => return node_command::run(rest),
         Some((command, rest)) if command == "job" => return job_command::run(rest),
+        Some((command, rest)) if command == "folder" => return folder_command::run(rest),
         Some((command, rest)) if command == "calls" => return calls_command::run(rest),
         _ => {}
     }
@@ -35,9 +38,10 @@ fn main() -> ExitCode {
         }
         Err(error) if error.to_string().starts_with("usage:") => {
             eprintln!(
-                "{error}\n{}\n{}\n{}\n{RESEARCH_USAGE}",
+                "{error}\n{}\n{}\n{}\n{}\n{RESEARCH_USAGE}",
                 node_command::USAGE,
                 job_command::USAGE,
+                folder_command::USAGE,
                 calls_command::USAGE
             );
             ExitCode::from(2)

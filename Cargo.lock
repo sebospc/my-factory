@@ -265,6 +265,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "my-factory-core",
+ "my-factory-folder-fs",
  "my-factory-job-process",
  "my-factory-ledger-sqlite",
  "my-factory-machine-sysinfo",
@@ -281,6 +282,13 @@ dependencies = [
  "regex",
  "serde_json",
  "thiserror",
+]
+
+[[package]]
+name = "my-factory-folder-fs"
+version = "0.1.0"
+dependencies = [
+ "my-factory-core",
 ]
 
 [[package]]

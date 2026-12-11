@@ -8,6 +8,7 @@ license.workspace = true
 [dependencies]
 anyhow = "1"
 my-factory-core = { path = "../core" }
+my-factory-folder-fs = { path = "../folder-fs" }
 my-factory-job-process = { path = "../job-process" }
 my-factory-ledger-sqlite = { path = "../ledger-sqlite" }
 my-factory-machine-sysinfo = { path = "../machine-sysinfo" }
