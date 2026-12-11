@@ -2,6 +2,7 @@
 pub mod calls;
 pub mod dispatch;
 pub mod event;
+pub mod folders;
 pub mod job;
 pub mod machine;
 pub mod ports;
