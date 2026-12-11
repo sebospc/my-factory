@@ -1,0 +1,7 @@
+/target/
+.env
+.env.*
+.project-names
+.private-words
+*.sqlite
+*.sqlite-*
