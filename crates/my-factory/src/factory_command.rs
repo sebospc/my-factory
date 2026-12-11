@@ -19,8 +19,11 @@ pub fn run(words: &[&str]) -> Result<String> {
             let text = std::fs::read_to_string(path).with_context(|| format!("reading {path}"))?;
             Ok(Inventory::parse(&text)?.report())
         }
-        ["ledger", "append", _, _, kind, _, _] if kind.starts_with("slot.") => {
-            bail!("{kind}: only the slot command writes slot events")
+        ["ledger", "append", _, _, kind, _, _] if written_only_by_a_command(kind) => {
+            bail!(
+                "{}: only the slot and job commands write slot and job events",
+                kind.trim()
+            )
         }
         ["ledger", "append", path, actor, kind, subject, reason] => {
             let event = Event::new(now_unix_ms()?, actor, kind, subject, reason)?;
@@ -63,6 +66,13 @@ pub(crate) fn now_unix_ms() -> Result<i64> {
     Ok(i64::try_from(
         SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis(),
     )?)
+}
+
+/// Kinds whose events decide what runs: a slot event by hand could end another seat's lease, a job peak by hand could
+/// hold a kind of job back for 24 hours. Checked trimmed, as `Event::new` stores the kind.
+fn written_only_by_a_command(kind: &str) -> bool {
+    let kind = kind.trim();
+    kind.starts_with("slot.") || kind.starts_with("job.")
 }
 
 #[cfg(test)]
@@ -111,10 +121,12 @@ mod tests {
             run(&["ledger", "append", path, "lead", "k", "s", " "]).is_err(),
             "no reason, no event"
         );
-        assert!(
-            run(&["ledger", "append", path, "a", "slot.freed", "b", "typo"]).is_err(),
-            "a slot event by hand could end another seat's lease"
-        );
+        for kind in ["slot.freed", " slot.freed", "job.peak", " job.peak "] {
+            assert!(
+                run(&["ledger", "append", path, "a", kind, "b", "typo"]).is_err(),
+                "{kind:?} by hand could end another seat's lease or hold a kind of job for 24 hours"
+            );
+        }
         assert_eq!(
             run(&["ledger", "since", path, "2"]).unwrap(),
             "",
