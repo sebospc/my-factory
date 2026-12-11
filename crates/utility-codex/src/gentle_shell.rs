@@ -119,6 +119,9 @@ fn wait_with_timeout(mut child: Child, timeout: Duration) -> io::Result<RunOutco
         thread::sleep(POLL);
     };
     // A child the launcher left behind still holds the pipes open; without this the readers wait for it forever.
+    // The id cannot point at a stranger while any of our group lives. Only when the whole group is already gone can
+    // the kernel hand the id to a new process that leads its own group within these milliseconds; we accept that
+    // window, since closing it needs pidfd or a cgroup, which the no-unsafe rule and the Mac do not give us here.
     stop_group(child.id(), "KILL");
     Ok(RunOutcome {
         stdout: final_answer(&joined(stdout)),
