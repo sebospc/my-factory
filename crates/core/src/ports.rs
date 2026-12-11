@@ -1,4 +1,15 @@
 use crate::Event;
+use crate::calls::HookAnswer;
+
+/// A `PreToolUse` hook run on one recorded call, as the Gatekeeper would be: told it is a replay and given the
+/// call's own time, so it writes no state and judges time rules as they were.
+pub trait PreToolHook {
+    type Error: std::error::Error;
+
+    /// # Errors
+    /// When the hook can not be started or its answer can not be read.
+    fn ask(&mut self, hook_json: &str, now_unix_ms: i64) -> Result<HookAnswer, Self::Error>;
+}
 
 /// The Ledger's append-only event log. Only the Foreman writes it.
 pub trait EventLog {
