@@ -1,0 +1,13 @@
+[package]
+name = "my-factory-job-process"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+nix = { version = "0.31", default-features = false, features = ["signal"] }
+thiserror = "2"
+
+[lints]
+workspace = true
