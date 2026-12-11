@@ -15,11 +15,15 @@ use my_factory_ledger_sqlite::SqliteLedger;
 use my_factory_machine_sysinfo::SysinfoProbe;
 
 use crate::job_options::JobOptions;
+use crate::memory_cap::{USER_BUS_VARIABLE, scopes_available};
 
 pub const USAGE: &str = "  my-factory job run --kind KIND --node NAME --drive PATH --ledger FILE [--stall-mins N] \
-[--pass-env NAME]... -- PROGRAM [ARG]...
+[--pass-env NAME]... [--memory-max-gb N [--swap-max-gb N]] [--memory-floor-gb N] -- PROGRAM [ARG]...
     runs PROGRAM with only PATH, HOME, USER, LOGNAME, LANG, LC_ALL, TMPDIR, TERM and each --pass-env NAME;
-    exit: the job's own code, 75 refused by the disk rule, 124 stalled, 125 ended by a signal, 64 bad command line,
+    --memory-max-gb runs it in a systemd scope the kernel kills it in past that cap (no swap unless --swap-max-gb);
+    without systemd (a Mac) it runs uncapped and says so; --memory-floor-gb refuses it under that much free memory
+    exit: the job's own code, 75 refused by the disk rule or the memory floor, 124 stalled, 125 ended by a signal
+    (a kill by the memory cap too), 64 bad command line,
     70 the runner itself failed; a job's own 75, 124 or 125 reads the same, and the runner's last line on
     stderr says which it was";
 
@@ -41,6 +45,7 @@ pub fn run(words: &[String]) -> ExitCode {
             return ExitCode::from(64);
         }
     };
+    let options = within_memory_cap(options, std::env::var_os("PATH").as_deref());
     let ran = SqliteLedger::open(&options.ledger)
         .map_err(anyhow::Error::from)
         .and_then(|mut ledger| run_job(&options, SysinfoProbe::new()?, &mut ledger, SAMPLE_EVERY));
@@ -48,6 +53,22 @@ pub fn run(words: &[String]) -> ExitCode {
         eprintln!("my-factory job: {error:#}");
         ExitCode::from(70)
     })
+}
+
+fn within_memory_cap(mut options: JobOptions, search_path: Option<&std::ffi::OsStr>) -> JobOptions {
+    let Some(cap) = options.memory_cap else {
+        return options;
+    };
+    if scopes_available(search_path) {
+        options.argv = cap.scoped(&options.argv);
+        options.passed_env.push(USER_BUS_VARIABLE.into());
+    } else {
+        eprintln!(
+            "runner: no systemd-run here, so the job runs without its {} GB memory cap",
+            cap.memory_max_gb
+        );
+    }
+    options
 }
 
 fn run_job<P, L>(
@@ -68,17 +89,24 @@ where
         read_back_peaks(ledger, &options.node)?,
         started_ms,
     )?;
-    let free_at_start = free_gb(&mut probe, &options.drive)?;
+    let reading = probe.read(&[&options.drive])?;
+    if let Some(floor_gb) = options.memory_floor_gb {
+        let memory_gb = gb(reading.memory_available_bytes);
+        if memory_gb < f64::from(floor_gb) {
+            let why = format!(
+                "{memory_gb:.1} GB memory free, under the {floor_gb} GB a {} job needs to start",
+                options.kind
+            );
+            return refuse(ledger, options, started_ms, &why);
+        }
+    }
+    let free_at_start = gb(reading
+        .drives
+        .first()
+        .with_context(|| format!("{} could not be read", options.drive))?
+        .free_bytes);
     if let Err(refusal) = rule.admits(&options.kind, free_at_start, started_ms) {
-        ledger.append(&Event::new(
-            started_ms,
-            &node_actor(&options.node),
-            REFUSED_KIND,
-            &options.kind,
-            &refusal.to_string(),
-        )?)?;
-        eprintln!("runner: {refusal}");
-        return Ok(ExitCode::from(75));
+        return refuse(ledger, options, started_ms, &refusal.to_string());
     }
 
     let spec = JobSpec {
@@ -102,6 +130,22 @@ where
     ledger.append(&job_peak.to_event(&options.node)?)?;
     eprintln!("runner: peak disk use {taken_gb:.1} GB");
     Ok(exit_code(&end))
+}
+
+fn refuse<L>(ledger: &mut L, options: &JobOptions, at_unix_ms: i64, why: &str) -> Result<ExitCode>
+where
+    L: EventLog,
+    L::Error: Send + Sync + 'static,
+{
+    ledger.append(&Event::new(
+        at_unix_ms,
+        &node_actor(&options.node),
+        REFUSED_KIND,
+        &options.kind,
+        why,
+    )?)?;
+    eprintln!("runner: {why}");
+    Ok(ExitCode::from(75))
 }
 
 /// Free disk is read every `sample_every` while the job runs, and once more after it; the deepest drop is the job's
@@ -162,7 +206,6 @@ where
         .collect())
 }
 
-#[allow(clippy::cast_precision_loss)] // a byte count past 2^53 is 8 PB
 fn free_gb<P>(probe: &mut P, drive: &str) -> Result<f64>
 where
     P: MachineProbe,
@@ -173,7 +216,12 @@ where
         .drives
         .first()
         .with_context(|| format!("{drive} could not be read"))?;
-    Ok(drive_reading.free_bytes as f64 / BYTES_PER_GB)
+    Ok(gb(drive_reading.free_bytes))
+}
+
+#[allow(clippy::cast_precision_loss)] // a byte count past 2^53 is 8 PB
+fn gb(bytes: u64) -> f64 {
+    bytes as f64 / BYTES_PER_GB
 }
 
 fn now_ms() -> Result<i64> {

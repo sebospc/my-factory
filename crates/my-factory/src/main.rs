@@ -4,6 +4,7 @@ mod calls_command;
 mod factory_command;
 mod job_command;
 mod job_options;
+mod memory_cap;
 mod node_command;
 mod node_options;
 mod node_watch;

@@ -4,6 +4,8 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 
+use crate::memory_cap::MemoryCap;
+
 /// What every job gets from the runner's own environment; anything else only by --pass-env NAME, so a secret the
 /// runner holds never reaches a build log by default.
 const PASSED_BY_DEFAULT: [&str; 8] = [
@@ -18,6 +20,8 @@ pub struct JobOptions {
     pub ledger: PathBuf,
     pub stall_after: Option<Duration>,
     pub passed_env: Vec<String>,
+    pub memory_cap: Option<MemoryCap>,
+    pub memory_floor_gb: Option<u32>,
     pub argv: Vec<String>,
 }
 
@@ -33,6 +37,7 @@ impl JobOptions {
         }
         let (mut kind, mut node, mut drive, mut ledger, mut stall_after) =
             (None, None, None, None, None);
+        let (mut memory_max_gb, mut swap_max_gb, mut memory_floor_gb) = (None, None, None);
         let mut passed_env: Vec<String> = PASSED_BY_DEFAULT.map(String::from).into();
         for pair in options.chunks(2) {
             match pair {
@@ -44,12 +49,30 @@ impl JobOptions {
                     stall_after = Some(Duration::from_mins(stall_minutes(value)?));
                 }
                 [flag, value] if flag == "--pass-env" => passed_env.push(value.clone()),
+                [flag, value] if flag == "--memory-max-gb" => {
+                    memory_max_gb = Some(whole_gb(flag, value, 1)?);
+                }
+                [flag, value] if flag == "--swap-max-gb" => {
+                    swap_max_gb = Some(whole_gb(flag, value, 0)?);
+                }
+                [flag, value] if flag == "--memory-floor-gb" => {
+                    memory_floor_gb = Some(whole_gb(flag, value, 1)?);
+                }
                 _ => bail!("unknown option {}", pair.join(" ")),
             }
         }
         let (Some(kind), Some(node), Some(drive), Some(ledger)) = (kind, node, drive, ledger)
         else {
             bail!("run needs --kind KIND, --node NAME, --drive PATH and --ledger FILE");
+        };
+        let memory_cap = match (memory_max_gb, swap_max_gb) {
+            (Some(memory_max_gb), swap_max_gb) => Some(MemoryCap {
+                memory_max_gb,
+                // No swap unless asked: a job swapping past its cap slows every other job down too.
+                swap_max_gb: swap_max_gb.unwrap_or(0),
+            }),
+            (None, Some(_)) => bail!("--swap-max-gb needs --memory-max-gb"),
+            (None, None) => None,
         };
         Ok(Self {
             kind,
@@ -58,6 +81,8 @@ impl JobOptions {
             ledger,
             stall_after,
             passed_env,
+            memory_cap,
+            memory_floor_gb,
             argv: argv.to_vec(),
         })
     }
@@ -68,6 +93,14 @@ fn stall_minutes(value: &str) -> Result<u64> {
         // A day of silence is no stall check at all.
         Ok(minutes @ 1..=1440) => Ok(minutes),
         _ => bail!("--stall-mins takes whole minutes from 1 to 1440, not {value}"),
+    }
+}
+
+/// Whole GB up to 64, the most RAM a node of this team has.
+fn whole_gb(flag: &str, value: &str, least: u32) -> Result<u32> {
+    match value.parse::<u32>() {
+        Ok(gb) if (least..=64).contains(&gb) => Ok(gb),
+        _ => bail!("{flag} takes whole GB from {least} to 64, not {value}"),
     }
 }
 
@@ -97,6 +130,29 @@ mod tests {
         );
         assert!(options.passed_env.iter().any(|name| name == "PATH"));
         assert_eq!(options.argv, words("xcodebuild test -scheme App"));
+        assert_eq!((options.memory_cap, options.memory_floor_gb), (None, None));
+    }
+
+    #[test]
+    fn a_memory_cap_and_floor_are_read_and_swap_is_none_unless_asked() {
+        let base = "--kind k --node n --drive / --ledger l";
+        let capped = JobOptions::parse(&words(&format!(
+            "{base} --memory-max-gb 8 --memory-floor-gb 4 -- true"
+        )))
+        .unwrap();
+        assert_eq!(
+            capped.memory_cap,
+            Some(MemoryCap {
+                memory_max_gb: 8,
+                swap_max_gb: 0
+            })
+        );
+        assert_eq!(capped.memory_floor_gb, Some(4));
+        let with_swap = JobOptions::parse(&words(&format!(
+            "{base} --memory-max-gb 6 --swap-max-gb 2 -- true"
+        )))
+        .unwrap();
+        assert_eq!(with_swap.memory_cap.map(|cap| cap.swap_max_gb), Some(2));
     }
 
     #[test]
@@ -129,6 +185,12 @@ mod tests {
             "--stall-mins x",
             "--color red",
             "--kind",
+            "--memory-max-gb 0",
+            "--memory-max-gb 65",
+            "--memory-max-gb 1.5",
+            "--swap-max-gb 2",
+            "--memory-max-gb 8 --swap-max-gb 65",
+            "--memory-floor-gb 0",
         ] {
             let line = format!("--kind k --node n --drive / --ledger l {bad} -- true");
             assert!(JobOptions::parse(&words(&line)).is_err(), "{line}");

@@ -3,6 +3,7 @@ use std::convert::Infallible;
 use my_factory_core::machine::{DriveReading, MachineReading};
 
 use super::*;
+use crate::memory_cap::MemoryCap;
 
 /// Free MiB on the drive, one value per read; the last value stays.
 struct ScriptedFree(Vec<u64>);
@@ -39,6 +40,8 @@ fn options(script: &str) -> JobOptions {
         ledger: "unused".into(),
         stall_after: None,
         passed_env: vec!["PATH".into()],
+        memory_cap: None,
+        memory_floor_gb: None,
         argv: vec!["sh".into(), "-c".into(), script.into()],
     }
 }
@@ -147,4 +150,56 @@ fn the_exit_code_says_how_the_job_ended() {
     for (end, code) in codes {
         assert_eq!(exit_code(&end), code, "{end:?}");
     }
+}
+
+#[test]
+fn a_job_starts_at_its_memory_floor_and_not_under_it() {
+    // The fake reads 8 GB of memory free.
+    for (floor_gb, code, kinds_after) in [(9, 75, vec!["job.refused"]), (8, 0, vec!["job.peak"])] {
+        let mut ledger = SqliteLedger::in_memory().unwrap();
+        let options = JobOptions {
+            memory_floor_gb: Some(floor_gb),
+            ..options("exit 0")
+        };
+        let ran = run_job(
+            &options,
+            ScriptedFree(vec![100 << 10]),
+            &mut ledger,
+            Duration::ZERO,
+        );
+        assert_eq!(ran.unwrap(), ExitCode::from(code), "floor {floor_gb}");
+        assert_eq!(kinds(&ledger), kinds_after, "floor {floor_gb}");
+    }
+}
+
+#[test]
+fn a_capped_job_runs_in_a_scope_that_can_reach_the_user_manager_and_uncapped_without_systemd() {
+    let cap = MemoryCap {
+        memory_max_gb: 8,
+        swap_max_gb: 0,
+    };
+    let capped = || JobOptions {
+        memory_cap: Some(cap),
+        ..options("exit 0")
+    };
+    let dir = std::env::temp_dir().join(format!("mf-job-scope-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("systemd-run"), "").unwrap();
+
+    let in_scope = within_memory_cap(capped(), Some(dir.as_os_str()));
+    assert_eq!(in_scope.argv, cap.scoped(&capped().argv));
+    assert!(
+        in_scope
+            .passed_env
+            .iter()
+            .any(|name| name == USER_BUS_VARIABLE)
+    );
+
+    let no_systemd = within_memory_cap(capped(), Some(std::ffi::OsStr::new("/mnt/no/such/dir")));
+    assert_eq!(no_systemd.argv, capped().argv);
+    assert_eq!(no_systemd.passed_env, capped().passed_env);
+
+    let uncapped = within_memory_cap(options("exit 0"), Some(dir.as_os_str()));
+    assert_eq!(uncapped.argv, options("exit 0").argv);
+    std::fs::remove_dir_all(&dir).unwrap();
 }
