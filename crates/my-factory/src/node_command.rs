@@ -1,30 +1,70 @@
 //! `my-factory node probe`: reads this machine once and says whether heavy work may start. The exit code is the
 //! verdict, so a slot grant can ask it while the old tools still own the decision (shadow, plan section 7).
+//! `my-factory node watch` does the same on a beat and writes the changes to the Ledger.
 use std::fmt::Write as _;
 use std::process::ExitCode;
 
-use anyhow::{Context, Result, bail};
+use std::path::Path;
+
+use anyhow::{Result, bail};
 use my_factory_core::MachineProbe;
-use my_factory_core::machine::{
-    BYTES_PER_GB as GB, DriveFloor, Floors, MachineReading, Room, Verdict,
-};
+use my_factory_core::machine::{BYTES_PER_GB as GB, MachineReading, Room, Verdict};
 use my_factory_machine_sysinfo::SysinfoProbe;
+
+use crate::node_options::NodeOptions;
+use crate::node_watch;
 
 pub const USAGE: &str =
     "  my-factory node probe --floor PATH=START_GB,STOP_GB [--floor ...] --memory-floor-gb N
     exit 0 room, 3 no heavy start, 4 clean now and drain; any other code (2: bad command line or the machine could
-    not be read) means no room";
+    not be read) means no room
+  my-factory node watch --node NAME --ledger FILE --floor ... --memory-floor-gb N [--every-secs 15]
+    [--reading-every-mins 15]
+    writes node.verdict when the verdict changes and node.reading on its beat; exits 1 when the Ledger refuses";
 
 pub fn run(words: &[String]) -> ExitCode {
-    match probe(words) {
+    match words.split_first() {
+        Some((command, options)) if command == "watch" => watch(options),
+        Some((command, options)) if command == "probe" => probe_once(options),
+        _ => usage_error(&anyhow::anyhow!("usage:")),
+    }
+}
+
+fn watch(options: &[String]) -> ExitCode {
+    let options = match NodeOptions::parse(options, true) {
+        Ok(options) => options,
+        Err(error) => return usage_error(&error),
+    };
+    let (node, ledger) = match node_and_ledger(&options) {
+        Ok(both) => both,
+        Err(error) => return usage_error(&error),
+    };
+    // run only returns with an error, so every exit after the command line was read is a failure.
+    if let Err(error) = node_watch::run(node, ledger, &options) {
+        eprintln!("my-factory node watch: {error:#}");
+    }
+    ExitCode::FAILURE
+}
+
+fn node_and_ledger(options: &NodeOptions) -> Result<(&str, &Path)> {
+    let (Some(node), Some(ledger)) = (options.node.as_deref(), options.ledger.as_deref()) else {
+        bail!("watch needs --node NAME and --ledger FILE");
+    };
+    Ok((node, ledger))
+}
+
+fn usage_error(error: &anyhow::Error) -> ExitCode {
+    eprintln!("my-factory node: {error:#}\n{USAGE}");
+    ExitCode::from(2)
+}
+
+fn probe_once(options: &[String]) -> ExitCode {
+    match probe(options) {
         Ok((said, verdict)) => {
             print!("{said}");
             ExitCode::from(exit_code(verdict))
         }
-        Err(error) => {
-            eprintln!("my-factory node: {error:#}\n{USAGE}");
-            ExitCode::from(2)
-        }
+        Err(error) => usage_error(&error),
     }
 }
 
@@ -37,8 +77,8 @@ fn exit_code(verdict: Verdict) -> u8 {
     }
 }
 
-fn probe(words: &[String]) -> Result<(String, Verdict)> {
-    let floors = floors_from(words)?;
+fn probe(options: &[String]) -> Result<(String, Verdict)> {
+    let floors = NodeOptions::parse(options, false)?.floors;
     let paths: Vec<&str> = floors
         .drives
         .iter()
@@ -47,48 +87,6 @@ fn probe(words: &[String]) -> Result<(String, Verdict)> {
     let reading = SysinfoProbe::new()?.read(&paths)?;
     let room = floors.assess(&reading);
     Ok((report(&reading, &room)?, room.verdict))
-}
-
-fn floors_from(words: &[String]) -> Result<Floors> {
-    let Some(("probe", options)) = words
-        .split_first()
-        .map(|(first, rest)| (first.as_str(), rest))
-    else {
-        bail!("usage:");
-    };
-    let mut drives = Vec::new();
-    let mut memory_floor_gb = None;
-    for pair in options.chunks(2) {
-        match pair {
-            [flag, value] if flag == "--floor" => drives.push(drive_floor(value)?),
-            [flag, value] if flag == "--memory-floor-gb" => {
-                memory_floor_gb = Some(
-                    value
-                        .parse()
-                        .with_context(|| format!("{value} is not a number of GB"))?,
-                );
-            }
-            _ => bail!("unknown option {}", pair.join(" ")),
-        }
-    }
-    if drives.is_empty() {
-        bail!("give at least one --floor: a node with no floor would always say room");
-    }
-    // Required: a forgotten memory floor would silently never block, so 0 has to be written out.
-    let memory_floor_gb = memory_floor_gb.context("give --memory-floor-gb")?;
-    Ok(Floors::new(drives, memory_floor_gb)?)
-}
-
-fn drive_floor(value: &str) -> Result<DriveFloor> {
-    let shape = || format!("--floor {value} is not PATH=START_GB,STOP_GB");
-    // The numbers never hold '=', a path may.
-    let (path, numbers) = value.rsplit_once('=').with_context(shape)?;
-    let (start, stop) = numbers.split_once(',').with_context(shape)?;
-    Ok(DriveFloor {
-        path: path.to_owned(),
-        start_free_gb: start.parse().with_context(shape)?,
-        stop_free_gb: stop.parse().with_context(shape)?,
-    })
 }
 
 #[allow(clippy::cast_precision_loss)] // shown with one decimal at most
@@ -132,34 +130,19 @@ mod tests {
     }
 
     #[test]
-    fn floors_read_from_the_command_line_keep_every_path_and_the_memory_floor() {
-        let floors = floors_from(&words(
-            "probe --floor /data=30,15 --floor /=40.5,20 --floor /mnt/a=b=10,5 --memory-floor-gb 4",
-        ))
-        .unwrap();
-        assert_eq!(floors.drives.len(), 3);
-        assert_eq!(floors.drives[2].path, "/mnt/a=b");
-        assert_eq!(floors.drives[1].path, "/");
-        assert!((floors.drives[1].start_free_gb - 40.5).abs() < f64::EPSILON);
-        assert!((floors.memory_floor_gb - 4.0).abs() < f64::EPSILON);
-    }
-
-    #[test]
-    fn a_bad_floor_a_missing_floor_or_an_unknown_option_is_refused() {
+    fn a_watch_needs_both_its_node_and_its_ledger() {
+        let options = |line: &str| NodeOptions::parse(&words(line), true).unwrap();
         for line in [
-            "probe",
-            "probe --floor /data",
-            "probe --floor /data=30",
-            "probe --floor /data=15,30",
-            "probe --floor /=30,15 --memory-floor-gb 4 --wat 1",
-            "probe --floor /=30,15",
-            "probe --floor /=30,15 --memory-floor-gb nan",
-            "probe --floor /=30,15 --memory-floor-gb -1",
-            "probe --floor",
-            "status --floor /=30,15",
+            "--ledger l.sqlite --floor /=30,15 --memory-floor-gb 4",
+            "--node pc --floor /=30,15 --memory-floor-gb 4",
         ] {
-            assert!(floors_from(&words(line)).is_err(), "{line}");
+            assert!(node_and_ledger(&options(line)).is_err(), "{line}");
         }
+        let both = options("--node pc --ledger l.sqlite --floor /=30,15 --memory-floor-gb 4");
+        assert_eq!(
+            node_and_ledger(&both).unwrap(),
+            ("pc", Path::new("l.sqlite"))
+        );
     }
 
     #[test]
@@ -172,7 +155,7 @@ mod tests {
 
     #[test]
     fn a_probe_of_this_machine_reports_its_root_drive_and_a_verdict() {
-        let (said, _) = probe(&words("probe --floor /=0.5,0 --memory-floor-gb 0")).unwrap();
+        let (said, _) = probe(&words("--floor /=0.5,0 --memory-floor-gb 0")).unwrap();
         assert!(said.contains("drive /: "), "{said}");
         assert!(
             said.lines().last().unwrap().starts_with("verdict: "),

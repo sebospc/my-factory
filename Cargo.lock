@@ -103,6 +103,7 @@ dependencies = [
  "my-factory-core",
  "my-factory-ledger-sqlite",
  "my-factory-machine-sysinfo",
+ "thiserror",
  "utility-codex",
 ]
 

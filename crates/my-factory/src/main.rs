@@ -2,6 +2,8 @@
 
 mod factory_command;
 mod node_command;
+mod node_options;
+mod node_watch;
 mod research_args;
 mod research_command;
 

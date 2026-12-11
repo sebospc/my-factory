@@ -12,5 +12,8 @@ my-factory-ledger-sqlite = { path = "../ledger-sqlite" }
 my-factory-machine-sysinfo = { path = "../machine-sysinfo" }
 utility-codex = { path = "../utility-codex" }
 
+[dev-dependencies]
+thiserror = "2"
+
 [lints]
 workspace = true
