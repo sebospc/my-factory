@@ -1,4 +1,5 @@
 //! Domain types and decisions. No input or output: every boundary is a port in `ports`.
+pub mod dispatch;
 pub mod event;
 pub mod job;
 pub mod machine;
