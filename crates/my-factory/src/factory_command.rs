@@ -1,0 +1,117 @@
+//! The factory's own commands: the Rulebook report and the Ledger.
+use std::fmt::Write as _;
+use std::path::PathBuf;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use anyhow::{Context, Result, bail};
+use my_factory_core::{Event, EventLog, Inventory};
+use my_factory_ledger_sqlite::SqliteLedger;
+
+const USAGE: &str = "  my-factory rules <rulebook file>
+  my-factory ledger append <ledger file> <actor> <kind> <subject> <reason>
+  my-factory ledger since <ledger file> <sequence number>";
+
+pub fn run(words: &[&str]) -> Result<String> {
+    match words {
+        ["rules", path] => {
+            let text = std::fs::read_to_string(path).with_context(|| format!("reading {path}"))?;
+            Ok(Inventory::parse(&text)?.report())
+        }
+        ["ledger", "append", path, actor, kind, subject, reason] => {
+            let event = Event::new(now_unix_ms()?, actor, kind, subject, reason)?;
+            let sequence = SqliteLedger::open(&PathBuf::from(path))?.append(&event)?;
+            Ok(format!("{sequence}\n"))
+        }
+        ["ledger", "since", path, after] => {
+            let after: i64 = after
+                .parse()
+                .with_context(|| format!("{after} is not a sequence number"))?;
+            let events = SqliteLedger::open(&PathBuf::from(path))?.since(after, 1000)?;
+            let mut said = String::new();
+            for (sequence, event) in &events {
+                writeln!(
+                    said,
+                    "{sequence}\t{}\t{}\t{}\t{}\t{}",
+                    event.at_unix_ms, event.actor, event.kind, event.subject, event.reason
+                )?;
+            }
+            Ok(said)
+        }
+        _ => bail!("usage:\n{USAGE}"),
+    }
+}
+
+fn now_unix_ms() -> Result<i64> {
+    Ok(i64::try_from(
+        SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis(),
+    )?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_appended_event_reads_back_after_its_predecessor() {
+        let folder = std::env::temp_dir().join(format!("my-factory-cli-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let ledger = folder.join("ledger.sqlite");
+        let path = ledger.to_str().unwrap();
+        assert_eq!(
+            "1\n",
+            run(&[
+                "ledger",
+                "append",
+                path,
+                "lead",
+                "rule.added",
+                "r1",
+                "owner asked"
+            ])
+            .unwrap()
+        );
+        assert_eq!(
+            "2\n",
+            run(&[
+                "ledger",
+                "append",
+                path,
+                "lead",
+                "rule.added",
+                "r2",
+                "owner asked"
+            ])
+            .unwrap()
+        );
+        let after_first = run(&["ledger", "since", path, "1"]).unwrap();
+        assert!(after_first.starts_with("2\t"), "{after_first}");
+        assert!(
+            after_first.ends_with("\tlead\trule.added\tr2\towner asked\n"),
+            "{after_first}"
+        );
+        assert!(
+            run(&["ledger", "append", path, "lead", "k", "s", " "]).is_err(),
+            "no reason, no event"
+        );
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+
+    #[test]
+    fn the_rules_report_reads_a_rulebook_file_and_unknown_words_get_the_usage() {
+        let folder = std::env::temp_dir().join(format!("my-factory-rules-{}", std::process::id()));
+        std::fs::create_dir_all(&folder).unwrap();
+        let book = folder.join("rulebook.tsv");
+        std::fs::write(&book, "a\towner\tKeep it\t-\n").unwrap();
+        assert_eq!(
+            "rulebook: 1 rules, 0 have a check, 1 have none\nno check: a Keep it (owner)\n",
+            run(&["rules", book.to_str().unwrap()]).unwrap()
+        );
+        assert!(
+            run(&["nope"])
+                .unwrap_err()
+                .to_string()
+                .starts_with("usage:")
+        );
+        std::fs::remove_dir_all(&folder).unwrap();
+    }
+}

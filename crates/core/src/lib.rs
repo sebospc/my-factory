@@ -1,0 +1,8 @@
+//! Domain types and decisions. No input or output: every boundary is a port in `ports`.
+pub mod event;
+pub mod ports;
+pub mod rulebook;
+
+pub use event::{Event, EventError};
+pub use ports::EventLog;
+pub use rulebook::{Check, CheckKind, Inventory, Rule, RulebookError};

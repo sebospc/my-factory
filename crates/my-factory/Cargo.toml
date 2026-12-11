@@ -6,6 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 
 [dependencies]
+anyhow = "1"
+my-factory-core = { path = "../core" }
+my-factory-ledger-sqlite = { path = "../ledger-sqlite" }
 utility-codex = { path = "../utility-codex" }
 
 [lints]

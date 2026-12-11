@@ -1,6 +1,19 @@
 # my-factory
 
-One binary for running a team of coding agents. Today it has one command.
+One binary for running a team of coding agents.
+
+## rules and ledger
+
+```
+my-factory rules RULEBOOK.tsv
+my-factory ledger append LEDGER.sqlite ACTOR KIND SUBJECT REASON
+my-factory ledger since LEDGER.sqlite SEQUENCE
+```
+
+- `rules` reads a rulebook, one rule per line: `id<TAB>source<TAB>rule<TAB>check`, where check is
+  `guard|probe|test|policy:name@where` or `-`. It prints how many rules have a check and lists the ones that have none.
+- `ledger` is the factory's append-only event log in SQLite. An event that is written never changes and never goes.
+  `append` prints the new event's sequence number; `since` prints the events after one, one per line.
 
 ## research
 
@@ -23,4 +36,4 @@ my-factory research --out answer.md [--template research|fact-check|docs|image|n
 - Do not put secrets or private details in the question: it leaves the machine. It also goes in the process's
   arguments, so other users on the same machine can see it with `ps`.
 
-Build: `cargo build --release` (std plus `serde_json`).
+Build: `cargo build --release`. Before a commit: `tools/gate.sh` (names, private paths, secrets, fmt, clippy, tests).
