@@ -15,7 +15,8 @@ use crate::factory_command::now_unix_ms;
 pub const USAGE: &str = "  my-factory doctor --ledger FILE --watch NAME=HEARTBEAT_FILE=UNIT... [--quiet-secs 60] \
 [--every-secs 30]
     each round reads every heartbeat file (the time in ms its component last beat) and restarts the unit of one
-    quiet longer than --quiet-secs, then gives it that long to beat again; writes doctor.restarted or
+    quiet longer than --quiet-secs, then gives it that long to beat again; --quiet-secs must exceed the
+    component's longest beat (a node watch beat under the stop floor holds its whole cleanup); writes doctor.restarted or
     doctor.restart_failed; exits 1 when the Ledger refuses, 64 bad command line";
 
 const QUIET_SECS: u64 = 60;

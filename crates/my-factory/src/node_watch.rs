@@ -42,7 +42,9 @@ pub fn run(node: &str, ledger_path: &Path, options: &NodeOptions) -> Result<()> 
             )?
         );
         if let Some(heartbeat) = &options.heartbeat {
-            beat(heartbeat, now_ms)?;
+            // The time of the write, not of the beat's start: a long cleanup would otherwise leave it already old.
+            let beat_ms = i64::try_from(SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis())?;
+            beat(heartbeat, beat_ms)?;
         }
         std::thread::sleep(Duration::from_secs(options.probe_every_secs));
     }

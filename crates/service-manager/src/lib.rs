@@ -29,7 +29,8 @@ fn restart_command(label: &str) -> io::Result<Command> {
 #[allow(clippy::unnecessary_wraps)] // the Mac form can fail before it runs anything
 fn restart_command(unit: &str) -> io::Result<Command> {
     let mut command = Command::new("systemctl");
-    command.args(["--user", "restart", unit]);
+    // "--" first: a unit name starting with '-' would be read as an option (-H host).
+    command.args(["--user", "restart", "--", unit]);
     Ok(command)
 }
 
@@ -62,5 +63,13 @@ mod tests {
         assert!(said.contains("exit status: 5"), "{said}");
         assert!(said.ends_with(": no such unit"), "{said}");
         assert!(succeeded(&mut Command::new("true")).is_ok());
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn a_unit_name_is_never_read_as_an_option() {
+        let command = restart_command("-H").unwrap();
+        let args: Vec<_> = command.get_args().collect();
+        assert_eq!(args, ["--user", "restart", "--", "-H"]);
     }
 }

@@ -21,7 +21,7 @@ pub fn run(words: &[&str]) -> Result<String> {
         }
         ["ledger", "append", _, _, kind, _, _] if written_only_by_a_command(kind) => {
             bail!(
-                "{}: only their own commands write slot, job and dispatch events",
+                "{}: only their own commands write slot, job, dispatch and folder events",
                 kind.trim()
             )
         }
@@ -69,11 +69,12 @@ pub(crate) fn now_unix_ms() -> Result<i64> {
 }
 
 /// Kinds whose events decide what runs: a slot event by hand could end another seat's lease, a job peak by hand could
-/// hold a kind of job back for 24 hours, an offer by hand could keep a seat from its ticket for the reoffer window.
+/// hold a kind of job back for 24 hours, an offer by hand could keep a seat from its ticket for the reoffer window, a
+/// folder lease by hand could free a folder in use for cleanup or hold one forever.
 /// Checked trimmed, as `Event::new` stores the kind.
 fn written_only_by_a_command(kind: &str) -> bool {
     let kind = kind.trim();
-    ["slot.", "job.", "dispatch."]
+    ["slot.", "job.", "dispatch.", "folder."]
         .iter()
         .any(|prefix| kind.starts_with(prefix))
 }
@@ -130,10 +131,11 @@ mod tests {
             "job.peak",
             " job.peak ",
             " dispatch.offered",
+            "folder.deleted",
         ] {
             assert!(
                 run(&["ledger", "append", path, "a", kind, "b", "typo"]).is_err(),
-                "{kind:?} by hand could end a lease, hold a kind of job for 24 hours or hold back an offer"
+                "{kind:?} by hand could end a lease, hold a kind of job for 24 hours, hold back an offer or free a folder"
             );
         }
         assert_eq!(

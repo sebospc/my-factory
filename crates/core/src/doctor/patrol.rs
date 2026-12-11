@@ -23,8 +23,9 @@ impl Patrol {
     }
 
     /// Why `component` needs a restart now, or None. A component just restarted gets the same quiet time to beat
-    /// again before the next restart, so a slow start is not killed over and over. A beat ahead of the clock counts
-    /// as fresh: a clock that stepped back must not restart every component.
+    /// again before the next restart, so a slow start is not killed over and over. A beat a little ahead of the clock
+    /// is fresh, so a small step back does not restart every component; one more than the quiet time ahead is quiet,
+    /// since a broken writer or a big step back would otherwise hold that component forever.
     pub fn quiet(
         &mut self,
         component: &str,
@@ -35,6 +36,9 @@ impl Patrol {
             None => "no heartbeat".to_owned(),
             Some(beat) if now_ms - beat > self.quiet_after_ms => {
                 format!("heartbeat {} s old", (now_ms - beat) / 1000)
+            }
+            Some(beat) if beat - now_ms > self.quiet_after_ms => {
+                format!("heartbeat {} s ahead of the clock", (beat - now_ms) / 1000)
             }
             Some(_) => return None,
         };
@@ -110,7 +114,17 @@ mod tests {
             patrol.quiet("foreman", None, 0).as_deref(),
             Some("no heartbeat")
         );
-        assert_eq!(patrol.quiet("watch", Some(100_000), 0), None);
+        assert_eq!(patrol.quiet("watch", Some(60_000), 0), None);
+    }
+
+    #[test]
+    fn a_heartbeat_far_ahead_of_the_clock_is_quiet() {
+        let mut patrol = Patrol::new(60_000);
+        assert_eq!(patrol.quiet("watch", Some(160_000), 100_000), None);
+        assert_eq!(
+            patrol.quiet("watch", Some(160_001), 100_000).as_deref(),
+            Some("heartbeat 60 s ahead of the clock")
+        );
     }
 
     #[test]
