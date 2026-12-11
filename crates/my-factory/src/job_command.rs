@@ -18,12 +18,14 @@ use crate::job_options::JobOptions;
 use crate::memory_cap::{USER_BUS_VARIABLE, scopes_available};
 
 pub const USAGE: &str = "  my-factory job run --kind KIND --node NAME --drive PATH --ledger FILE [--stall-mins N] \
-[--pass-env NAME]... [--memory-max-gb N [--swap-max-gb N]] [--memory-floor-gb N] [--phase NAME=TEXT]... -- PROGRAM [ARG]...
+[--pass-env NAME]... [--memory-max-gb N [--swap-max-gb N]] [--memory-floor-gb N] [--disk-floor-gb N] \
+[--phase NAME=TEXT]... -- PROGRAM [ARG]...
     runs PROGRAM with only PATH, HOME, USER, LOGNAME, LANG, LC_ALL, TMPDIR, TERM and each --pass-env NAME;
     --memory-max-gb runs it in a systemd scope the kernel kills it in past that cap (no swap unless --swap-max-gb);
-    without systemd (a Mac) it runs uncapped and says so; --memory-floor-gb refuses it under that much free memory;
+    without systemd (a Mac) it runs uncapped and says so; --memory-floor-gb refuses it under that much free memory,
+    --disk-floor-gb under that much free on PATH (give the node's start floor, so no job starts once it drains);
     each --phase writes when TEXT first showed in the output to one job.phases event
-    exit: the job's own code, 75 refused by the disk rule or the memory floor, 124 stalled, 125 ended by a signal
+    exit: the job's own code, 75 refused by the disk rule or a floor, 124 stalled, 125 ended by a signal
     (a kill by the memory cap too), 64 bad command line,
     70 the runner itself failed; a job's own 75, 124 or 125 reads the same, and the runner's last line on
     stderr says which it was";
@@ -106,6 +108,15 @@ where
         .first()
         .with_context(|| format!("{} could not be read", options.drive))?
         .free_bytes);
+    if let Some(floor_gb) = options.disk_floor_gb
+        && free_at_start < f64::from(floor_gb)
+    {
+        let why = format!(
+            "{free_at_start:.1} GB free on {}, under the {floor_gb} GB a {} job needs to start",
+            options.drive, options.kind
+        );
+        return refuse(ledger, options, started_ms, &why);
+    }
     if let Err(refusal) = rule.admits(&options.kind, free_at_start, started_ms) {
         return refuse(ledger, options, started_ms, &refusal.to_string());
     }

@@ -42,6 +42,7 @@ fn options(script: &str) -> JobOptions {
         passed_env: vec!["PATH".into()],
         memory_cap: None,
         memory_floor_gb: None,
+        disk_floor_gb: None,
         phases: Vec::new(),
         argv: vec!["sh".into(), "-c".into(), script.into()],
     }
@@ -165,6 +166,27 @@ fn a_job_starts_at_its_memory_floor_and_not_under_it() {
         let ran = run_job(
             &options,
             ScriptedFree(vec![100 << 10]),
+            &mut ledger,
+            Duration::ZERO,
+        );
+        assert_eq!(ran.unwrap(), ExitCode::from(code), "floor {floor_gb}");
+        assert_eq!(kinds(&ledger), kinds_after, "floor {floor_gb}");
+    }
+}
+
+#[test]
+fn a_job_starts_at_its_disk_floor_and_not_under_it() {
+    // The fake reads 30 GB free, above the 5 GB the peak rule leaves.
+    for (floor_gb, code, kinds_after) in [(31, 75, vec!["job.refused"]), (30, 0, vec!["job.peak"])]
+    {
+        let mut ledger = SqliteLedger::in_memory().unwrap();
+        let options = JobOptions {
+            disk_floor_gb: Some(floor_gb),
+            ..options("exit 0")
+        };
+        let ran = run_job(
+            &options,
+            ScriptedFree(vec![30 << 10]),
             &mut ledger,
             Duration::ZERO,
         );
